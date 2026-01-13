@@ -26,12 +26,12 @@ DRY_RUN=false
 # 打印帮助信息
 print_help() {
     cat << EOF
-用法: $0 [选项] <skill-name|--all>
+用法: $0 [选项] [skill-name|--all]
 
 发布skill到 ~/.claude/skills 目录
 
 参数:
-    <skill-name>        要发布的skill名称
+    <skill-name>        要发布的skill名称（可选，不指定时交互式选择）
     --all              发布所有skills
 
 选项:
@@ -41,6 +41,7 @@ print_help() {
     -h, --help         显示此帮助信息
 
 示例:
+    $0                              # 交互式选择skill
     $0 requirement-clarify          # 发布指定skill
     $0 --all                        # 发布所有skills
     $0 --dry-run requirement-clarify # 模拟发布
@@ -200,6 +201,52 @@ get_all_skills() {
     done
 }
 
+# 交互式选择skill
+select_skill_interactive() {
+    local skills=$(get_all_skills)
+
+    if [ -z "$skills" ]; then
+        log_error "没有找到任何skill"
+        exit 1
+    fi
+
+    # 转换为数组
+    local skill_array=()
+    while IFS= read -r skill; do
+        skill_array+=("$skill")
+    done <<< "$skills"
+
+    # 显示列表
+    echo "" >&2
+    log_info "可用的Skills:"
+    echo "" >&2
+    local i=1
+    for skill in "${skill_array[@]}"; do
+        echo "  $i) $skill" >&2
+        ((i++))
+    done
+    echo "" >&2
+
+    # 获取用户输入
+    local choice
+    while true; do
+        read -p "请选择要发布的skill (1-${#skill_array[@]}, 或按q退出): " choice >&2
+
+        if [ "$choice" = "q" ] || [ "$choice" = "Q" ]; then
+            log_info "已取消"
+            echo ""  # 返回空字符串表示取消
+            return 0
+        fi
+
+        if [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#skill_array[@]}" ]; then
+            echo "${skill_array[$((choice-1))]}"
+            return 0
+        else
+            log_error "无效的选择，请输入 1-${#skill_array[@]} 或 q"
+        fi
+    done
+}
+
 # 主函数
 main() {
     local skill_name=""
@@ -242,9 +289,12 @@ main() {
 
     # 检查参数
     if [ "$publish_all" = false ] && [ -z "$skill_name" ]; then
-        log_error "请指定skill名称或使用 --all"
-        print_help
-        exit 1
+        # 交互式选择skill
+        skill_name=$(select_skill_interactive)
+        # 如果用户取消，退出
+        if [ -z "$skill_name" ]; then
+            exit 0
+        fi
     fi
 
     # 发布
